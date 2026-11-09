@@ -182,8 +182,15 @@ export async function startHttpServer(config: HttpConfig = resolveHttpConfig()):
   if (config.authMode === 'gateway') lockGatewayMode();
   const toolset = getDefaultToolset();
 
-  const httpServer = createHttpServer(async (req, res) => {
-    const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    // A request target such as `//h:99999/` makes the URL parser throw: answer 400 before anything else.
+    let pathname: string;
+    try {
+      pathname = new URL(req.url || '/', 'http://localhost').pathname;
+    } catch {
+      sendJson(res, 400, { error: 'Bad request: unparseable request target.' });
+      return;
+    }
 
     if (pathname === '/health') {
       // Liveness only: unauthenticated, reads no credentials.
@@ -255,6 +262,14 @@ export async function startHttpServer(config: HttpConfig = resolveHttpConfig()):
       logger.error('Unhandled MCP request error', { errorType: err instanceof Error ? err.constructor.name : typeof err });
       sendJson(res, 500, { jsonrpc: '2.0', error: { code: -32603, message: 'Internal error' }, id: null });
     }
+  };
+
+  // Safety net: nothing a request does may become an unhandled rejection (which would end the process).
+  const httpServer = createHttpServer((req, res) => {
+    handleRequest(req, res).catch((err: unknown) => {
+      logger.error('Unhandled HTTP request error', { errorType: err instanceof Error ? err.constructor.name : typeof err });
+      sendJson(res, 500, { error: 'Internal error' });
+    });
   });
 
   await new Promise<void>((resolve, reject) => {

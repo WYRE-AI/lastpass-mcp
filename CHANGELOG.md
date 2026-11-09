@@ -19,6 +19,14 @@ Released versions are appended by semantic-release from Conventional Commits.
 - Array filters are sent as one comma-separated value (the spec says `explode: false`), and every item is checked against the spec enum. Range filters take the vendor's `[from:to]` form.
 - Vendor errors (RFC 9457 ProblemDetails) surface as tool errors with HTTP status, title, detail, field errors, the problem `instance`, and a best-effort request ID (including the `akamai-grn` header, the only correlation header LastPass sends). 401, 402, 403 and 429 include a hint, and 429 includes `Retry-After`.
 
+### Fixed
+
+- JWT redaction is now a single linear pass instead of a regex that was quadratic on input such as `-eyJ` repeated (a 100 KB value took 2.6 s; 4 MB now takes about 12 ms). Back-to-back JWTs glued with no separator are now fully redacted.
+- The `max_results` suggested for an oversized list page is now the exact number of items that fits, not a proportional estimate that could still be over the cap.
+- A one-item list page over the output cap now returns its other fields (`nextPageToken`) intact, followed by the item as clearly marked truncated text, instead of cutting off the token.
+- The HTTP transport answers 400 to an unparseable request target (such as `//h:99999/`) instead of raising an unhandled rejection, and any other unexpected request error is answered with 500.
+- The `[from:to]` range filter pattern is unambiguous (linear) and accepts the same values.
+
 ### Security
 
 - The upstream base URL is fixed at `https://api.lastpass.com/business`, and no setting, header, or field can change it. Each built URL is checked to stay on that origin at exactly the expected path.

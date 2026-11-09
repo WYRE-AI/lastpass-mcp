@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resolveCredentials } from '../client.js';
 import { isGatewayMode, resetGatewayLock } from '../config.js';
@@ -180,6 +180,22 @@ describe('HTTP transport', () => {
       (err: Error & { cause?: { code?: string } }) => err.cause?.code,
     );
     expect([413, 'EPIPE', 'ECONNRESET']).toContain(outcome);
+  });
+
+  it.each(['//h:99999/', '//[::1/mcp'])('answers 400 to the unparseable request target %s (no unhandled rejection)', async (target) => {
+    const port = await listen();
+    // fetch cannot send a raw request target, so speak HTTP/1.1 on a socket.
+    const reply = await new Promise<string>((resolve, reject) => {
+      let data = '';
+      const socket = connect(port, '127.0.0.1', () => socket.write(`POST ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`));
+      socket.setTimeout(2000, () => socket.destroy(new Error('no response within 2s')));
+      socket.on('data', (chunk) => (data += chunk.toString()));
+      socket.on('end', () => resolve(data));
+      socket.on('error', reject);
+    });
+    expect(reply).toMatch(/^HTTP\/1\.1 400 /);
+    // The server is still up and serving.
+    expect((await realFetch(`http://127.0.0.1:${port}/health`)).status).toBe(200);
   });
 
   it('rejects non-POST methods', async () => {

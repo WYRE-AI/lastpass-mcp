@@ -35,19 +35,49 @@ export function pickDeclaredArgs(tool: Tool, args: unknown): ToolArgs {
  * The single exit path for tool output: serialized, redacted, then capped.
  * A list page over the cap is refused rather than truncated: the vendor sends
  * `items` before `nextPageToken`, so truncation would drop the token and
- * silently skip the cut-off items. A single object is still truncated.
+ * silently skip the cut-off items. The suggested max_results is exact: the
+ * largest prefix of items that fits, measured from items redacted once each.
+ *
+ * A page of one item over the cap cannot be helped by a smaller page, so its
+ * other fields (nextPageToken) come first as JSON, then the item as clearly
+ * marked, truncated text. A single object is truncated as text.
  */
 function renderOutput(value: unknown, maxChars: number, knownSecrets: readonly (string | undefined)[]): CallToolResult {
+  const ok = (text: string): CallToolResult => ({ content: [{ type: 'text', text }] });
   const text = serializeSafe(value, knownSecrets);
-  const items = (value as { items?: unknown } | null)?.items;
-  if (text.length > maxChars && Array.isArray(items) && items.length > 1) {
-    const fits = Math.max(1, Math.floor((items.length * maxChars) / text.length));
+  if (text.length <= maxChars) return ok(text);
+  const page = value as { items?: unknown };
+  const items = page?.items;
+  if (!Array.isArray(items) || items.length === 0) return ok(truncate(text, maxChars));
+
+  // Largest prefix of items that fits: the page with no items, plus each item and its comma.
+  const itemTexts = items.map((item) => serializeSafe(item, knownSecrets));
+  let size = serializeSafe({ ...page, items: [] }, knownSecrets).length;
+  let fits = 0;
+  for (; fits < items.length; fits++) {
+    size += itemTexts[fits].length + (fits > 0 ? 1 : 0);
+    if (size > maxChars) break;
+  }
+
+  if (items.length > 1) {
     return errorResult(
       `This page of ${items.length} items is ${text.length} characters, over the ${maxChars}-character output cap, so it was not returned ` +
-        `(a cut-off page would lose nextPageToken and skip items). Re-run the same call with max_results <= ${fits}.`,
+        `(a cut-off page would lose nextPageToken and skip items). Re-run the same call with max_results <= ${Math.max(fits, 1)}.`,
     );
   }
-  return { content: [{ type: 'text', text: truncate(text, maxChars) }] };
+  const header = serializeSafe(
+    {
+      ...page,
+      items: undefined,
+      truncated: true,
+      returned_items: 1,
+      total_items_in_page: 1,
+      truncation_note: `The only item in this page is ${itemTexts[0].length} characters, over the ${maxChars}-character output cap. It follows as text, cut off; the fields above (such as nextPageToken) are complete.`,
+    },
+    knownSecrets,
+  );
+  if (header.length >= maxChars) return ok(truncate(text, maxChars));
+  return ok(`${header}\n${truncate(itemTexts[0], maxChars - header.length - 1)}`);
 }
 
 /** Only messages this server wrote are shown; anything unexpected becomes a generic message (and is logged redacted). */

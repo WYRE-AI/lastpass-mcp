@@ -473,6 +473,49 @@ describe('output cap never returns a partial page', () => {
     expect(JSON.parse(textOf(fits))).toEqual({ items: items.slice(0, k), nextPageToken: 'page-2' });
   });
 
+  it('a one-item page over the cap returns that item cut as marked text and keeps nextPageToken', async () => {
+    const huge = { ...specUser(0), name: 'x'.repeat(70_000) };
+    mockLastPass([pageOf([huge, specUser(1)])]);
+    const res = await getDefaultToolset().dispatch('lastpass_users_list', { max_results: 1 });
+    expect(res.isError, textOf(res)).toBeFalsy();
+    const text = textOf(res);
+    const [header, ...rest] = text.split('\n');
+    expect(JSON.parse(header)).toMatchObject({ nextPageToken: 'page-2', truncated: true, returned_items: 1, total_items_in_page: 1 });
+    expect(rest.join('\n')).toContain('"id":100000');
+    expect(text).toMatch(/\[truncated: \d+ more characters omitted/);
+    expect(text.length).toBeLessThan(60_000 + 200);
+  });
+
+  it('a page whose first item alone is over the cap is refused with max_results <= 1, which then works', async () => {
+    const items = [{ ...specUser(0), name: 'x'.repeat(70_000) }, ...Array.from({ length: 9 }, (_, i) => specUser(i + 1))];
+    mockLastPass([pageOf(items)]);
+    const ts = getDefaultToolset();
+    const big = await ts.dispatch('lastpass_users_list', { max_results: 10 });
+    expect(big.isError).toBe(true);
+    expect(textOf(big)).toMatch(/max_results <= 1\b/);
+    const one = await ts.dispatch('lastpass_users_list', { max_results: 1 });
+    expect(one.isError).toBeFalsy();
+    expect(textOf(one)).toContain('"nextPageToken":"page-2"');
+  });
+
+  it('the suggested max_results always fits, even when early items are larger than average', async () => {
+    const items = [...Array.from({ length: 5 }, (_, i) => ({ ...specUser(i), name: 'y'.repeat(11_000) })), ...Array.from({ length: 495 }, (_, i) => specUser(i + 5))];
+    mockLastPass([pageOf(items)]);
+    const ts = getDefaultToolset();
+    const k = Number(/max_results <= (\d+)/.exec(textOf(await ts.dispatch('lastpass_users_list', { max_results: 500 })))?.[1]);
+    const fits = await ts.dispatch('lastpass_users_list', { max_results: k });
+    expect(fits.isError, textOf(fits)).toBeFalsy();
+    expect(JSON.parse(textOf(fits))).toEqual({ items: items.slice(0, k), nextPageToken: 'page-2' });
+  });
+
+  it('a hostile 3.2 MB "-eyJ" name (under the 4 MiB upstream cap) is rendered quickly', async () => {
+    mockLastPass([pageOf([{ ...specUser(0), name: '-eyJ'.repeat(800_000) }])]);
+    const started = performance.now();
+    const res = await getDefaultToolset().dispatch('lastpass_users_list', { max_results: 1 });
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(textOf(res)).toContain('"nextPageToken":"page-2"');
+  });
+
   it('a single object over the cap is still truncated (a smaller page cannot help)', async () => {
     mockLastPass([always(() => jsonResponse({ id: 1, name: 'x'.repeat(70_000) }))]);
     const res = await getDefaultToolset().dispatch('lastpass_user_get', { user_id: '1' });

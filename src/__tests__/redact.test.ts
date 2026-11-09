@@ -61,3 +61,94 @@ describe('redaction', () => {
     expect(out).not.toContain('lpkey_AAAA');
   });
 });
+
+/** A real-shaped HS256 JWT: header, payload and signature. */
+const JWT = [
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9',
+  'eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkNvbnRvc28ifQ',
+  'SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c',
+];
+const TOKEN = JWT.join('.');
+const JWT2 = [
+  'eyJhbGciOiJSUzI1NiIsImtpZCI6IjEifQ',
+  'eyJhdWQiOiJsYXN0cGFzcyIsImV4cCI6OTk5OX0',
+  'MEUCIQDvQ8Y4n0_sig-part-two-AbCdEfGhIjKl',
+];
+const TOKEN2 = JWT2.join('.');
+const leaks = (out: string) => [...JWT, ...JWT2].filter((part) => out.includes(part));
+
+describe('JWT redaction', () => {
+  it.each([
+    ['alone', TOKEN, REDACTED],
+    ['in a sentence', `auth failed for ${TOKEN}, retry`, `auth failed for ${REDACTED}, retry`],
+    ['after a dash', `x-${TOKEN}`, `x-${REDACTED}`],
+    ['after another dotted segment', `prefix.${TOKEN}`, `prefix.${REDACTED}`],
+  ])('redacts a JWT %s', (_why, input, expected) => {
+    expect(redactText(input)).toBe(expected);
+  });
+
+  it.each([
+    ['joined by a dot', `${TOKEN}.${TOKEN2}`],
+    ['glued with no separator', `${TOKEN}${TOKEN2}`],
+    ['glued after word characters', `abc${TOKEN}${TOKEN2}`],
+    ['separated by a space', `${TOKEN} ${TOKEN2}`],
+  ])('fully redacts back-to-back JWTs %s', (_why, input) => {
+    const out = redactText(input);
+    expect(leaks(out)).toEqual([]);
+    expect(out).toContain(REDACTED);
+  });
+
+  it('leaves ordinary text untouched', () => {
+    const text = 'eyJ is a prefix; v1.2.3; a.b@contoso.com; 2026-11-09T10:00:00Z; eyJshort.abc.def; Bearer; Api-Key; lpkey_short';
+    expect(redactText(text)).toBe(text);
+  });
+});
+
+// LastPass fields such as a user's name or a company name are tenant-controlled and an upstream body can be
+// up to 4 MiB, so one hostile value must not stall the shared event loop: redaction has to stay linear.
+describe('redaction runs in linear time on hostile input', () => {
+  const M = 1_000_000;
+  const fill = (unit: string, n: number) => unit.repeat(Math.ceil(n / unit.length)).slice(0, n);
+  /** Median wall time of three runs, in ms. */
+  const time = (fn: () => unknown) => {
+    const runs = [0, 1, 2].map(() => {
+      const started = performance.now();
+      fn();
+      return performance.now() - started;
+    });
+    return runs.sort((a, b) => a - b)[1];
+  };
+  const expectLinear = (fn: (text: string) => unknown, make: (n: number) => string) => {
+    const small = make(M);
+    const big = make(4 * M);
+    const t1 = time(() => fn(small));
+    expect(t1, '1M chars').toBeLessThan(500);
+    const t4 = time(() => fn(big));
+    expect(t4, '4M chars').toBeLessThan(500);
+    // Floor the 1M time at 1 ms so timer noise on a very fast run cannot fail the ratio.
+    expect(t4 / Math.max(t1, 1), `4M/1M ratio (${t4.toFixed(1)}ms / ${t1.toFixed(1)}ms)`).toBeLessThan(8);
+  };
+
+  it.each([
+    ['"-eyJ" repeated', (n: number) => fill('-eyJ', n)],
+    ['"eyJ" repeated', (n: number) => fill('eyJ', n)],
+    ['dotted JWT near-misses', (n: number) => fill('eyJabcdefgh.abc.', n)],
+    ['chained JWT-shaped tokens', (n: number) => fill(`${TOKEN}.`, n)],
+    ['glued JWT-shaped tokens', (n: number) => fill(TOKEN, n)],
+    ['"lpkey_" near-misses', (n: number) => fill('lpkey_abc!', n)],
+    ['"Bearer" near-misses', (n: number) => fill('Bearer \t!', n)],
+    ['"Api-Key" near-misses', (n: number) => fill('Api-Key ,', n)],
+    ['plain text', (n: number) => fill('x', n)],
+  ])('redactText: %s', (_why, make) => {
+    expectLinear((text) => redactText(text, [FAKE_API_KEY]), make);
+  });
+
+  it('renderSafe: an object with a hostile "-eyJ" field', () => {
+    expectLinear((text) => renderSafe({ items: [{ id: 1, name: text }], nextPageToken: 'x' }, 60_000), (n) => fill('-eyJ', n));
+  });
+
+  it('chained tokens are each redacted', () => {
+    expect(redactText(Array(1000).fill(TOKEN).join(' '))).toBe(Array(1000).fill(REDACTED).join(' '));
+    expect(leaks(redactText(Array(1000).fill(TOKEN).join('')))).toEqual([]);
+  });
+});
