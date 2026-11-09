@@ -1,7 +1,7 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { resolveCredentials, runWithAbortSignal } from '../client.js';
 import { ALL_TIERS, maxResponseChars, parseToolTiers, type ToolTier } from '../config.js';
-import { renderSafe, serializeSafe, truncate } from '../redact.js';
+import { renderSafe, serializeJson, serializeSafe, truncate } from '../redact.js';
 import { LastPassApiError, ApiKeyError, ArgumentError } from '../types.js';
 import { logger } from '../utils/logger.js';
 import { CATALOG_TOOLS } from './catalog.js';
@@ -39,8 +39,10 @@ export function pickDeclaredArgs(tool: Tool, args: unknown): ToolArgs {
  * largest prefix of items that fits, measured from items redacted once each.
  *
  * A page of one item over the cap cannot be helped by a smaller page, so its
- * other fields (nextPageToken) come first as JSON, then the item as clearly
- * marked, truncated text. A single object is truncated as text.
+ * other fields (nextPageToken) come first as JSON, then the item's JSON,
+ * clearly marked and truncated. Each item is redacted as the JSON it is in the
+ * page (a string item too, quoted and escaped), so the fallback redacts exactly
+ * what redacting the whole page would. A single object is truncated as text.
  */
 function renderOutput(value: unknown, maxChars: number, knownSecrets: readonly (string | undefined)[]): CallToolResult {
   const ok = (text: string): CallToolResult => ({ content: [{ type: 'text', text }] });
@@ -51,7 +53,7 @@ function renderOutput(value: unknown, maxChars: number, knownSecrets: readonly (
   if (!Array.isArray(items) || items.length === 0) return ok(truncate(text, maxChars));
 
   // Largest prefix of items that fits: the page with no items, plus each item and its comma.
-  const itemTexts = items.map((item) => serializeSafe(item, knownSecrets));
+  const itemTexts = items.map((item) => serializeJson(item, knownSecrets));
   let size = serializeSafe({ ...page, items: [] }, knownSecrets).length;
   let fits = 0;
   for (; fits < items.length; fits++) {
@@ -72,7 +74,7 @@ function renderOutput(value: unknown, maxChars: number, knownSecrets: readonly (
       truncated: true,
       returned_items: 1,
       total_items_in_page: 1,
-      truncation_note: `The only item in this page is ${itemTexts[0].length} characters, over the ${maxChars}-character output cap. It follows as text, cut off; the fields above (such as nextPageToken) are complete.`,
+      truncation_note: `The only item in this page is ${itemTexts[0].length} characters, over the ${maxChars}-character output cap. It follows as JSON, cut off; the fields above (such as nextPageToken) are complete.`,
     },
     knownSecrets,
   );

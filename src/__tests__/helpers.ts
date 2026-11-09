@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { REDACTED } from '../redact.js';
 import type { CallToolResult } from '../tools/types.js';
 
 /**
@@ -12,6 +13,15 @@ export const FAKE_S2S_SECRET = 'test-s2s-7Hq2Lw9Zr4Kx8Mv3Nb6Pc1Td5Fg0Yj';
 
 export const API_ORIGIN = 'https://api.lastpass.com';
 export const API_BASE_PATH = '/business';
+
+/** Redaction as it was on main before the linear rewrite: the coverage baseline. Fine on the short inputs used here. */
+const MAIN_PATTERNS = [
+  /lpkey_[A-Za-z0-9_-]{8,}/g,
+  /\bApi-Key\s+[^\s"',;]+/gi,
+  /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
+];
+export const mainRedact = (text: string) => MAIN_PATTERNS.reduce((out, pattern) => out.replace(pattern, REDACTED), text);
 
 export function textOf(result: CallToolResult): string {
   const block = result.content?.[0];

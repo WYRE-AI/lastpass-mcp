@@ -247,10 +247,14 @@ export function truncate(text: string, maxChars: number): string {
   return `${text.slice(0, maxChars)}\n\n[truncated: ${omitted} more characters omitted. Narrow the query with max_results, page_token, or filters.]`;
 }
 
-/** Serializes compactly and redacts, without truncating. */
+/** Serializes as compact JSON (a string too: quoted and escaped) and redacts that JSON, without truncating. */
+export function serializeJson(value: unknown, knownSecrets: readonly (string | undefined)[] = []): string {
+  return redactText(JSON.stringify(redactValue(value)) ?? 'null', knownSecrets);
+}
+
+/** Like serializeJson, but a string is redacted as-is rather than as JSON. */
 export function serializeSafe(value: unknown, knownSecrets: readonly (string | undefined)[] = []): string {
-  const text = typeof value === 'string' ? value : (JSON.stringify(redactValue(value)) ?? 'null');
-  return redactText(text, knownSecrets);
+  return typeof value === 'string' ? redactText(value, knownSecrets) : serializeJson(value, knownSecrets);
 }
 
 /** Serializes, redacts, then truncates. */

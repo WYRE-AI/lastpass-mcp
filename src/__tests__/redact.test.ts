@@ -2,7 +2,7 @@ import { Worker } from 'node:worker_threads';
 import { describe, expect, it } from 'vitest';
 import { maxUpstreamBytes } from '../config.js';
 import { redactText, redactValue, REDACTED, renderSafe } from '../redact.js';
-import { FAKE_API_KEY } from './helpers.js';
+import { FAKE_API_KEY, mainRedact } from './helpers.js';
 
 const FULL_KEY = 'lpkey_AAAAAAAAAAAA_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB';
 
@@ -193,15 +193,6 @@ describe('redaction of 32M-character hostile values', () => {
     if (expectedLength !== undefined) expect(result).toBe(expectedLength);
   }, 60_000);
 });
-
-/** Redaction as it was on main before the linear rewrite: the coverage baseline. Fine on the short inputs used here. */
-const MAIN_PATTERNS = [
-  /lpkey_[A-Za-z0-9_-]{8,}/g,
-  /\bApi-Key\s+[^\s"',;]+/gi,
-  /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
-];
-const mainRedact = (text: string) => MAIN_PATTERNS.reduce((out, pattern) => out.replace(pattern, REDACTED), text);
 
 describe('redaction covers everything main redacted', () => {
   /** Deterministic PRNG (mulberry32), so a failure reproduces. */
