@@ -22,6 +22,7 @@ Released versions are appended by semantic-release from Conventional Commits.
 ### Fixed
 
 - JWT redaction is now a single linear pass instead of a regex that was quadratic on input such as `-eyJ` repeated (a 100 KB value took 2.6 s; 4 MB now takes about 12 ms). Back-to-back JWTs glued with no separator are now fully redacted.
+- Redaction no longer fails on very long values. `lpkey_` followed by about 5.6M key characters made `String.replace` throw `RangeError: Maximum call stack size exceeded` (V8's regex backtrack stack), and the JWT scanner stored two numbers for every `.`-separated segment, so 32M characters of dots ran a 256 MB heap out of memory. The `lpkey_`, `Api-Key` and `Bearer` shapes are now a repeat-free anchor regex plus a manual scan with exactly the old regexes' output, and the JWT scanner keeps only the last three segments. Values up to 32M characters redact in well under a second within a 128 MB heap, and a differential test checks that nothing the previous regexes redacted is left in place.
 - The `max_results` suggested for an oversized list page is now the exact number of items that fits, not a proportional estimate that could still be over the cap.
 - A one-item list page over the output cap now returns its other fields (`nextPageToken`) intact, followed by the item as clearly marked truncated text, instead of cutting off the token.
 - The HTTP transport answers 400 to an unparseable request target (such as `//h:99999/`) instead of raising an unhandled rejection, and any other unexpected request error is answered with 500.
