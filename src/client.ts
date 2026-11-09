@@ -155,7 +155,8 @@ async function vendorError(res: Response): Promise<LastPassApiError> {
     str(problem.requestId) ??
     str(res.headers.get('x-request-id')) ??
     str(res.headers.get('request-id')) ??
-    str(res.headers.get('x-correlation-id'));
+    str(res.headers.get('x-correlation-id')) ??
+    str(res.headers.get('akamai-grn'));
   const instance = str(problem.instance);
   const title = str(problem.title);
   const status = res.status;

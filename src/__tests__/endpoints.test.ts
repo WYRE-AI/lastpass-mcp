@@ -418,3 +418,82 @@ describe('pagination passthrough', () => {
     expect(calls).toHaveLength(1);
   });
 });
+
+/** A user row with every CompanyUser field from the spec, as LastPass sends it. */
+const specUser = (i: number) => ({
+  id: 100000 + i,
+  name: `Contoso User Number ${i}`,
+  email: `contoso.user.number.${i}@contoso-subsidiary.example.com`,
+  accountStatus: 'enrolled',
+  advancedMfaStatus: 'enabled',
+  federatedStatus: 'not-federated',
+  enabledMfa: 'LastPass Authenticator',
+  creationTime: '2025-03-14T09:26:53.589Z',
+  lastMasterPasswordChangeTime: '2025-11-02T17:45:12.000Z',
+  lastInvitationTime: '2025-03-14T09:27:00.000Z',
+  lastLoginTime: '2026-10-30T08:15:42.123Z',
+  securityChallengeScore: 87.5,
+  masterPasswordScore: 92,
+  adminLevelId: 3,
+});
+
+const specCompany = (i: number) => ({
+  id: 7000 + i,
+  parentId: 42,
+  name: `Contoso Managed Client Number ${i}`,
+  licenseLimit: 250,
+  type: 'managed',
+  addons: ['mfa', 'sso'],
+  status: 'active',
+});
+
+/** Answers with the first max-results items, then nextPageToken (the vendor's key order). */
+const pageOf = (items: unknown[]) =>
+  always((call) => jsonResponse({ items: items.slice(0, Number(call.url.searchParams.get('max-results') ?? 10)), nextPageToken: 'page-2' }));
+
+describe('output cap never returns a partial page', () => {
+  it.each([
+    ['lastpass_users_list', specUser],
+    ['lastpass_managed_companies_list', specCompany],
+  ])('%s: a 500-item page over the cap is refused with a max_results that fits, and that page keeps its token', async (tool, row) => {
+    const items = Array.from({ length: 500 }, (_, i) => row(i));
+    mockLastPass([pageOf(items)]);
+    const ts = getDefaultToolset();
+
+    const big = await ts.dispatch(tool, { max_results: 500 });
+    expect(big.isError).toBe(true);
+    const text = textOf(big);
+    expect(text).not.toContain('page-2');
+    const k = Number(/max_results <= (\d+)/.exec(text)?.[1]);
+    expect(k).toBeGreaterThan(0);
+    expect(k).toBeLessThan(500);
+
+    const fits = await ts.dispatch(tool, { max_results: k });
+    expect(fits.isError, textOf(fits)).toBeFalsy();
+    expect(JSON.parse(textOf(fits))).toEqual({ items: items.slice(0, k), nextPageToken: 'page-2' });
+  });
+
+  it('a single object over the cap is still truncated (a smaller page cannot help)', async () => {
+    mockLastPass([always(() => jsonResponse({ id: 1, name: 'x'.repeat(70_000) }))]);
+    const res = await getDefaultToolset().dispatch('lastpass_user_get', { user_id: '1' });
+    expect(res.isError).toBeFalsy();
+    expect(textOf(res)).toMatch(/\[truncated: \d+ more characters omitted/);
+  });
+});
+
+describe('vendor omissions are stated in the descriptions', () => {
+  const toolNamed = (name: string) => getDefaultToolset().tools.find((t) => t.name === name)!;
+
+  it.each(['lastpass_users_list', 'lastpass_managed_company_users_list'])('%s says which users the vendor never returns', (name) => {
+    const tool = toolNamed(name);
+    expect(tool.description).toMatch(/Awaiting approval/);
+    expect(tool.description).toMatch(/Staged/);
+    expect(tool.description).toMatch(/Pending invitation/);
+    const status = (tool.inputSchema.properties as Record<string, { description: string }>).account_status;
+    expect(status.description).toMatch(/awaiting-approval.*never returned/i);
+  });
+
+  it.each(['lastpass_invites_list', 'lastpass_managed_company_invites_list'])('%s says Awaiting approval and Staged users are omitted', (name) => {
+    expect(toolNamed(name).description).toMatch(/Awaiting approval.*Staged/);
+  });
+});

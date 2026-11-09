@@ -214,6 +214,38 @@ describe('HTTP transport', () => {
     expect(upstream).toEqual([{ path: '/business/v1/managed-companies', authorization: `Api-Key ${FAKE_API_KEY}` }]);
   });
 
+  it('concurrent calls with different tenant keys each reach LastPass with their own key', async () => {
+    const tenants = Array.from({ length: 16 }, (_, i) => ({ key: `${FAKE_API_KEY}_tenant${i}`, company: `Tenant Company ${i}` }));
+    const companyByAuth = new Map(tenants.map((t) => [`Api-Key ${t.key}`, t.company]));
+    const upstream: Array<string | null> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = new URL(String(input));
+        if (url.hostname === '127.0.0.1') return realFetch(input, init);
+        const authorization = new Headers(init?.headers).get('authorization');
+        upstream.push(authorization);
+        // Random delay so requests interleave and any shared-credential bug shows up as a mismatch.
+        await new Promise((r) => setTimeout(r, Math.random() * 25));
+        return jsonResponse({ items: [{ id: 7001, name: companyByAuth.get(authorization ?? '') ?? 'UNKNOWN' }] });
+      }),
+    );
+    const port = await listen();
+
+    const results = await Promise.all(
+      tenants.map(async (t) => {
+        const res = await post(port, callCanary, { 'x-lastpass-api-key': t.key, 'x-gateway-s2s': mint(FAKE_S2S_SECRET) });
+        return (await res.json()) as RpcResult;
+      }),
+    );
+
+    results.forEach((r, i) => {
+      expect(r.result.isError).toBeFalsy();
+      expect(JSON.parse(r.result.content![0].text).items[0].name).toBe(tenants[i].company);
+    });
+    expect([...upstream].sort()).toEqual(tenants.map((t) => `Api-Key ${t.key}`).sort());
+  });
+
   it('gateway mode rejects a non-LastPass header key with a clear tool error and no upstream call', async () => {
     const upstream = stubLastPassOnly();
     const port = await listen();

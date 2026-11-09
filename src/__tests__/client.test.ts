@@ -173,6 +173,12 @@ describe('error mapping (RFC 9457 ProblemDetails)', () => {
     expect(textOf(res)).toContain('request_id: req_hdr_1');
   });
 
+  it('takes the request id from akamai-grn, the only correlation header LastPass sends', async () => {
+    mockLastPass([always(() => problem(401, 'Unauthorized', 'Invalid API key.', {}, { 'akamai-grn': '0.1613d517.1730000000.abcdef' }))]);
+    const res = await getDefaultToolset().dispatch(MC, {});
+    expect(textOf(res)).toContain('request_id: 0.1613d517.1730000000.abcdef');
+  });
+
   it('maps a network failure to a clear error', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed'); }));
     const res = await getDefaultToolset().dispatch(MC, {});

@@ -1,7 +1,7 @@
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { resolveCredentials, runWithAbortSignal } from '../client.js';
 import { ALL_TIERS, maxResponseChars, parseToolTiers, type ToolTier } from '../config.js';
-import { renderSafe } from '../redact.js';
+import { renderSafe, serializeSafe, truncate } from '../redact.js';
 import { LastPassApiError, ApiKeyError, ArgumentError } from '../types.js';
 import { logger } from '../utils/logger.js';
 import { CATALOG_TOOLS } from './catalog.js';
@@ -31,6 +31,25 @@ export function pickDeclaredArgs(tool: Tool, args: unknown): ToolArgs {
   return out;
 }
 
+/**
+ * The single exit path for tool output: serialized, redacted, then capped.
+ * A list page over the cap is refused rather than truncated: the vendor sends
+ * `items` before `nextPageToken`, so truncation would drop the token and
+ * silently skip the cut-off items. A single object is still truncated.
+ */
+function renderOutput(value: unknown, maxChars: number, knownSecrets: readonly (string | undefined)[]): CallToolResult {
+  const text = serializeSafe(value, knownSecrets);
+  const items = (value as { items?: unknown } | null)?.items;
+  if (text.length > maxChars && Array.isArray(items) && items.length > 1) {
+    const fits = Math.max(1, Math.floor((items.length * maxChars) / text.length));
+    return errorResult(
+      `This page of ${items.length} items is ${text.length} characters, over the ${maxChars}-character output cap, so it was not returned ` +
+        `(a cut-off page would lose nextPageToken and skip items). Re-run the same call with max_results <= ${fits}.`,
+    );
+  }
+  return { content: [{ type: 'text', text: truncate(text, maxChars) }] };
+}
+
 /** Only messages this server wrote are shown; anything unexpected becomes a generic message (and is logged redacted). */
 function describeError(err: unknown): string {
   if (err instanceof ArgumentError || err instanceof ApiKeyError || err instanceof LastPassApiError) return err.message;
@@ -53,7 +72,7 @@ export function buildToolset(tiers: ReadonlySet<ToolTier>): Toolset {
       apiKey = creds.apiKey;
       const value = await runWithAbortSignal(signal, () => def.handler(pickDeclaredArgs(def.tool, rawArgs), creds));
       logger.info('Tool call succeeded', { tool: name, ms: Date.now() - started });
-      return { content: [{ type: 'text', text: renderSafe(value, maxResponseChars(), [apiKey]) }] };
+      return renderOutput(value, maxResponseChars(), [apiKey]);
     } catch (err) {
       logger.warn('Tool call failed', {
         tool: name,

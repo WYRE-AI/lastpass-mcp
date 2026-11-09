@@ -38,6 +38,15 @@ describe('redaction', () => {
     });
   });
 
+  it('redacts token-type fields a future API version might add (defense in depth)', () => {
+    const tokens = { token: 't', accessToken: 'a', refresh_token: 'r', scimToken: 's', privateKey: 'p', k1: 'x', k2: 'y' };
+    const posture = { masterPasswordScore: 80, securityChallengeScore: 42.5, nextPageToken: 'tok' };
+    expect(redactValue({ ...tokens, ...posture })).toEqual({
+      ...Object.fromEntries(Object.keys(tokens).map((k) => [k, REDACTED])),
+      ...posture,
+    });
+  });
+
   it('serializes tool output compactly (no pretty-print whitespace counted against the cap)', () => {
     expect(renderSafe({ items: [{ id: 1 }], nextPageToken: null }, 10_000)).toBe('{"items":[{"id":1}],"nextPageToken":null}');
   });

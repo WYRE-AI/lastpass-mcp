@@ -38,7 +38,11 @@ const USER_FILTERS: Record<string, Param> = {
   page_token: pageToken,
   sort: sort('name:asc, email:desc, id:asc'),
   name: wildcard("the user's full name"),
-  account_status: { type: 'string', enum: ACCOUNT_STATUS, description: 'Only users with this account status.' },
+  account_status: {
+    type: 'string',
+    enum: ACCOUNT_STATUS,
+    description: 'Only users with this account status. The vendor accepts awaiting-approval, but those users are never returned by this endpoint, so an empty result does not mean none exist.',
+  },
   email: wildcard("the user's email"),
   security_challenge_score: {
     type: 'string',
@@ -80,7 +84,11 @@ const page50: Record<string, Param> = { max_results: maxResults(50), page_token:
 const CHILD = { child_company_id: 'Managed (child or grandchild) company ID, from lastpass_managed_companies_list.' };
 const MSP_ONLY = 'Needs an MSP account API key.';
 const OWN = "Reads the API key's own company (a Business tenant, or the MSP's own company).";
-const NO_SECRETS = 'Returns account metadata and security posture only; LastPass never returns vault contents or passwords through this API.';
+/** Omission notes from the vendor's list-users and list-invites docs. */
+const USERS_OMITTED =
+  'LastPass omits users in Awaiting approval status, and Staged or Pending invitation users whose email already has a LastPass subscription, so this list is not a complete roster of those statuses (use the invites tool for Pending invitation).';
+const INVITES_OMITTED = 'LastPass omits users in Awaiting approval or Staged status from this list.';
+const NO_SECRETS ='Returns account metadata and security posture only; LastPass never returns vault contents or passwords through this API.';
 
 // ---- endpoints ------------------------------------------------------------
 
@@ -110,7 +118,7 @@ const ENDPOINTS: Endpoint[] = [
   },
   {
     name: 'lastpass_managed_company_users_list',
-    description: `List a client company's users with account status, MFA and federation status, last login, last master password change, securityChallengeScore, masterPasswordScore and adminLevelId. Use the security score filter to find weak accounts. ${NO_SECRETS} ${MSP_ONLY}`,
+    description: `List a client company's users with account status, MFA and federation status, last login, last master password change, securityChallengeScore, masterPasswordScore and adminLevelId. Use the security score filter to find weak accounts. ${USERS_OMITTED} ${NO_SECRETS} ${MSP_ONLY}`,
     path: '/v1/managed-companies/{child_company_id}/users',
     pathParams: CHILD,
     query: USER_FILTERS,
@@ -123,7 +131,7 @@ const ENDPOINTS: Endpoint[] = [
   },
   {
     name: 'lastpass_managed_company_invites_list',
-    description: `List outstanding invitations in a client company: users who were invited but never enrolled. ${MSP_ONLY}`,
+    description: `List outstanding invitations in a client company: users who were invited but never enrolled. ${INVITES_OMITTED} ${MSP_ONLY}`,
     path: '/v1/managed-companies/{child_company_id}/invites',
     pathParams: CHILD,
     query: INVITE_FILTERS,
@@ -200,7 +208,7 @@ const ENDPOINTS: Endpoint[] = [
   // ---- own company ----
   {
     name: 'lastpass_users_list',
-    description: `List users with account status, MFA status, last login, securityChallengeScore and masterPasswordScore. ${OWN} ${NO_SECRETS}`,
+    description: `List users with account status, MFA status, last login, securityChallengeScore and masterPasswordScore. ${USERS_OMITTED} ${OWN} ${NO_SECRETS}`,
     path: '/v1/users',
     query: USER_FILTERS,
   },
@@ -212,7 +220,7 @@ const ENDPOINTS: Endpoint[] = [
   },
   {
     name: 'lastpass_invites_list',
-    description: `List pending invitations (invited but not enrolled). ${OWN}`,
+    description: `List pending invitations (invited but not enrolled). ${INVITES_OMITTED} ${OWN}`,
     path: '/v1/invites',
     query: INVITE_FILTERS,
   },

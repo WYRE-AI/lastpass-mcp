@@ -21,6 +21,15 @@ const SENSITIVE_KEYS = new Set([
   'clientsecret',
   'provhash',
   'provisioninghash',
+  // Not in today's payloads; defense in depth in case a future API version adds them.
+  'token',
+  'accesstoken',
+  'refreshtoken',
+  'idtoken',
+  'scimtoken',
+  'privatekey',
+  'k1',
+  'k2',
 ]);
 
 function isSensitiveKey(key: string): boolean {
@@ -64,8 +73,13 @@ export function truncate(text: string, maxChars: number): string {
   return `${text.slice(0, maxChars)}\n\n[truncated: ${omitted} more characters omitted. Narrow the query with max_results, page_token, or filters.]`;
 }
 
-/** Serializes, redacts, then truncates. The single exit path for tool output. */
-export function renderSafe(value: unknown, maxChars: number, knownSecrets: readonly (string | undefined)[] = []): string {
+/** Serializes compactly and redacts, without truncating. */
+export function serializeSafe(value: unknown, knownSecrets: readonly (string | undefined)[] = []): string {
   const text = typeof value === 'string' ? value : (JSON.stringify(redactValue(value)) ?? 'null');
-  return truncate(redactText(text, knownSecrets), maxChars);
+  return redactText(text, knownSecrets);
+}
+
+/** Serializes, redacts, then truncates. */
+export function renderSafe(value: unknown, maxChars: number, knownSecrets: readonly (string | undefined)[] = []): string {
+  return truncate(serializeSafe(value, knownSecrets), maxChars);
 }

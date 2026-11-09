@@ -8,6 +8,8 @@ Every tool is a `GET` against the fixed base URL `https://api.lastpass.com/busin
 
 The LastPass API is in **early access**. The account (Business, Business Max, or MSP) must submit the [opt-in form](https://info.lastpass.com/2026-API-Early-Access-Program.html) and wait for LastPass to enable the API before an API key can be created. Expect HTTP 401 or 403 on accounts that are not enrolled.
 
+**Region.** The spec documents one host, `api.lastpass.com`, and this server calls only that host. LastPass also runs an EU data center (`lastpass.eu`), and it is not confirmed that EU-hosted accounts are served by `api.lastpass.com`. An EU account that gets 401 may be hitting this, not early-access enrollment. Confirm with LastPass or an EU tenant before relying on this server for EU accounts. No base-URL override exists, and none will be added unless LastPass documents a second host.
+
 ## Tools
 
 | # | Tool | Endpoint |
@@ -40,11 +42,13 @@ Tools 1-14 need an **MSP** account key. Tools 15-23 read the key's **own** compa
 
 **Not covered.** Shared-folder metadata and event/security reports are not in the LastPass REST API. They exist only in the legacy Enterprise API (`lastpass.com/enterpriseapi.php`, `cid` plus a provisioning hash that is itself a full-admin credential). That API is out of scope for this release. Every write operation in the REST API (create, update and delete users, send invites, grant or revoke admin levels, create, update or detach managed companies) is deliberately left out.
 
-**Pagination.** List tools take `max_results` and `page_token` and return the vendor's `nextPageToken` unchanged. The server never pages automatically. `max_results` is capped at the vendor maximum for each endpoint (500 or 50).
+**Pagination.** List tools take `max_results` and `page_token` and return the vendor's `nextPageToken` unchanged. The server never pages automatically. `max_results` is capped at the vendor maximum for each endpoint (500 or 50). A page is never cut short: if a page is larger than `LASTPASS_MAX_RESPONSE_CHARS`, the call returns a tool error that names a `max_results` small enough to fit, because a truncated page would lose `nextPageToken` and skip items.
+
+**Missing users.** The user list tools never return users in Awaiting approval status. They also omit Staged and Pending invitation users whose email already has a LastPass subscription. The invite tools omit Awaiting approval and Staged users. These are vendor behaviors, and the tool descriptions say so. An empty result for `account_status=awaiting-approval` does not mean there are none.
 
 **Parameters.** Tool arguments are snake_case and go on the wire as the spec's kebab-case (`max_results` becomes `max-results`). Array filters (`status`, `type`, `addon`) are `explode: false` in the spec, so they are sent as one comma-separated value (`status=active,suspended`) and every item is checked against the spec enum. Range filters (`security_challenge_score`, `license_limit`, `last_invitation_time`, `last_invitation`) take the vendor's `[from:to]` form. Path IDs must be numeric (int64 in the spec). They are validated and percent-encoded.
 
-**Errors.** Vendor errors (RFC 9457 ProblemDetails) come back as tool errors (`isError: true`) with the HTTP status, title, detail, field errors, problem `instance`, and a request ID when LastPass sends one (`traceId`/`requestId` in the body, or an `x-request-id`/`request-id`/`x-correlation-id` header). The spec defines no request-ID header, so this is best effort. 401, 402, 403 and 429 carry a hint. 429 includes `Retry-After`; some LastPass limits are shared by every key in a company.
+**Errors.** Vendor errors (RFC 9457 ProblemDetails) come back as tool errors (`isError: true`) with the HTTP status, title, detail, field errors, problem `instance`, and a request ID when LastPass sends one (`traceId`/`requestId` in the body, or an `x-request-id`/`request-id`/`x-correlation-id`/`akamai-grn` header; LastPass currently sends only `akamai-grn`). The spec defines no request-ID header, so this is best effort. 401, 402, 403 and 429 carry a hint. 429 includes `Retry-After`; some LastPass limits are shared by every key in a company.
 
 ## Authentication
 
