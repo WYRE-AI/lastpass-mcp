@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Released versions are appended by semantic-release from Conventional Commits.
+
+## [Unreleased]
+
+### Added
+
+- Read-only MCP server for the LastPass Business and MSP admin API (WYREAI-569), with stdio and stateless streamable HTTP (Conduit gateway) transports.
+- 23 read-tier tools, one for each `GET` operation in the LastPass OpenAPI 1.0.0 spec. They cover managed companies, managed-company users, invites, user groups, group members, admin levels and admin-level holders, and the MSP reports (cross-tenant admin users, billing cycles, billing reports). They also cover the key's own company: users, invites, user groups, and admin levels.
+- List tools pass `max_results` and `page_token` through and return the vendor's `nextPageToken` unchanged. There is no automatic paging, and `max_results` is capped at each endpoint's vendor maximum (500 or 50).
+- Array filters are sent as one comma-separated value (the spec says `explode: false`), and every item is checked against the spec enum. Range filters take the vendor's `[from:to]` form.
+- Vendor errors (RFC 9457 ProblemDetails) surface as tool errors with HTTP status, title, detail, field errors, the problem `instance`, and a best-effort request ID. 401, 402, 403 and 429 include a hint, and 429 includes `Retry-After`.
+
+### Security
+
+- The upstream base URL is fixed at `https://api.lastpass.com/business`, and no setting, header, or field can change it. Each built URL is checked to stay on that origin at exactly the expected path.
+- Path IDs must be numeric (int64 in the spec) and are percent-encoded. This rules out `.`, `..`, `/`, `\`, encoded separators, query and fragment characters, and control characters.
+- Redirects are never followed (`redirect: "manual"`), and any 3xx response is an error.
+- Only keys that start with `lpkey_` are accepted, sent as `Authorization: Api-Key <key>`. Any other key is refused before a request is made.
+- In gateway mode (`AUTH_MODE=gateway`) the key is read only from `X-LastPass-API-Key`, never from the environment, and the process stays locked to gateway mode once the HTTP server starts. stdio reads `LASTPASS_API_KEY`.
+- The key is redacted from tool output, tool errors, and logs. Redaction catches the env key and the per-request gateway key by exact match, plus any `lpkey_` key and any `Api-Key` or `Bearer` header value.
+- Every POST, PUT, PATCH, and DELETE operation is excluded. That covers user create, update and delete, invites, admin-level grant and revoke, and managed-company create, update and detach.
+- Upstream bodies are capped at 4 MiB by default (`LASTPASS_MAX_UPSTREAM_BYTES`). Tool output is serialized compactly, redacted, then truncated.
+- The HTTP transport keeps the fleet contract: `X-Gateway-S2S` verification, and a fail-closed `CONDUIT_S2S_SECRET` that must be 32+ characters and not a placeholder. `X-Conduit-Tool-Tiers` can only narrow the tool set, and an empty header means zero tools. Requests are capped at 1 MiB.
+- CI installs dependencies with `npm ci --ignore-scripts`, and checkouts use `persist-credentials: false`.

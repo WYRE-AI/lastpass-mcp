@@ -1,0 +1,13 @@
+name: a key that is not a LastPass API key returns is_error in stdio without calling out
+server:
+  command: node
+  args: [dist/index.js]
+  env:
+    LASTPASS_API_KEY: sk-eval-not-a-lastpass-key-0000000000
+assert:
+  tool: lastpass_managed_companies_list
+  args: {}
+  expect:
+    is_error: true
+    contains: ["not a LastPass API key"]
+timeout: 30s

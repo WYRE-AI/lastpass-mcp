@@ -1,0 +1,14 @@
+name: a path-traversal ID is rejected before any upstream call
+server:
+  command: node
+  args: [dist/index.js]
+  env:
+    LASTPASS_API_KEY: lpkey_evalkeynotreal_0000000000
+assert:
+  tool: lastpass_managed_company_users_list
+  args:
+    child_company_id: "../../v1/users"
+  expect:
+    is_error: true
+    contains: ["child_company_id"]
+timeout: 30s
