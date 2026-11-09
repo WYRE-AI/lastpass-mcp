@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultToolset } from '../tools/index.js';
-import { REDACTED } from '../redact.js';
+import { REDACTED, redactValue } from '../redact.js';
 import { always, API_BASE_PATH, API_ORIGIN, FAKE_API_KEY, jsonResponse, mainRedact, mockLastPass, textOf } from './helpers.js';
 
 /**
@@ -510,6 +510,24 @@ describe('output cap never returns a partial page', () => {
       expect(main.startsWith(`{"items":[${itemText}`)).toBe(true);
       expect(text).not.toMatch(/leakedtail|testkeynotreal/);
     }
+  });
+
+  // redactValue's depth cap (anything deeper than 64 becomes [REDACTED]) counts from the page, where an item sits at
+  // depth 2. Redacting the item on its own would count from the item and let values at item depth 63 and 64 through.
+  it.each([62, 63, 64, 65])('a one-item page over the cap applies main\'s depth cap: a value at item depth %i', async (depth) => {
+    let item: unknown = 'DEEPVALUE';
+    for (let k = 0; k < depth - 1; k++) item = { a: item };
+    item = { a: item, pad: 'y'.repeat(70_000) };
+    const page = { items: [item], nextPageToken: 'page-2' };
+    mockLastPass([always(() => jsonResponse(page))]);
+    const text = textOf(await getDefaultToolset().dispatch('lastpass_users_list', { max_results: 1 }));
+    const main = mainRedact(JSON.stringify(redactValue(page)).split(FAKE_API_KEY).join(REDACTED));
+    expect(main.includes('DEEPVALUE')).toBe(depth + 2 <= 64);
+
+    const itemText = text.slice(text.indexOf('\n') + 1, text.indexOf('\n\n[truncated:'));
+    expect(itemText.length).toBeGreaterThan(1000);
+    expect(main.startsWith(`{"items":[${itemText}`)).toBe(true);
+    expect(text.includes('DEEPVALUE')).toBe(depth + 2 <= 64);
   });
 
   it('a page whose first item alone is over the cap is refused with max_results <= 1, which then works', async () => {
