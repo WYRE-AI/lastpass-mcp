@@ -19,6 +19,15 @@ Released versions are appended by semantic-release from Conventional Commits.
 - Array filters are sent as one comma-separated value (the spec says `explode: false`), and every item is checked against the spec enum. Range filters take the vendor's `[from:to]` form.
 - Vendor errors (RFC 9457 ProblemDetails) surface as tool errors with HTTP status, title, detail, field errors, the problem `instance`, and a best-effort request ID (including the `akamai-grn` header, the only correlation header LastPass sends). 401, 402, 403 and 429 include a hint, and 429 includes `Retry-After`.
 
+### Fixed
+
+- JWT redaction is now a single linear pass instead of a regex that was quadratic on input such as `-eyJ` repeated (a 100 KB value took 2.6 s; 4 MB now takes about 12 ms). Back-to-back JWTs glued with no separator are now fully redacted.
+- Redaction no longer fails on very long values. `lpkey_` followed by about 5.6M key characters made `String.replace` throw `RangeError: Maximum call stack size exceeded` (V8's regex backtrack stack), and the JWT scanner stored two numbers for every `.`-separated segment, so 32M characters of dots ran a 256 MB heap out of memory. The `lpkey_`, `Api-Key` and `Bearer` shapes are now a repeat-free anchor regex plus a manual scan with exactly the old regexes' output, and the JWT scanner keeps only the last three segments. Values up to 32M characters redact in well under a second within a 128 MB heap, and a differential test checks that nothing the previous regexes redacted is left in place.
+- The `max_results` suggested for an oversized list page is now the exact number of items that fits, not a proportional estimate that could still be over the cap.
+- A one-item list page over the output cap now returns its other fields (`nextPageToken`) intact, followed by the item's JSON as clearly marked truncated text, instead of cutting off the token. The item is redacted as JSON, exactly as the whole page would be, so a string item gets the same redaction as before (redacting the raw string let an `Api-Key` value end at a tab or newline that JSON escapes, leaving the rest of the value visible). The page is redacted once as a whole before its item is taken out, so the nesting-depth cap still counts from the page: redacting the item on its own let values nested 63 or 64 levels inside it through.
+- The HTTP transport answers 400 to an unparseable request target (such as `//h:99999/`) instead of raising an unhandled rejection, and any other unexpected request error is answered with 500.
+- The `[from:to]` range filter pattern is unambiguous (linear) and accepts the same values.
+
 ### Security
 
 - The upstream base URL is fixed at `https://api.lastpass.com/business`, and no setting, header, or field can change it. Each built URL is checked to stay on that origin at exactly the expected path.

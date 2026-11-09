@@ -27,8 +27,11 @@ const wildcard = (what: string): Param => ({
   description: `Search on ${what}; % is the wildcard (e.g. %smith%, name%, %first%second%).`,
 });
 
-/** `[from:to]` with either side optional. Either side may itself contain `:` (ISO timestamps), so only the brackets and one colon are checked. */
-const RANGE: Pick<StringParam, 'pattern'> = { pattern: '^\\[[^\\[\\]]*:[^\\[\\]]*\\]$' };
+/**
+ * `[from:to]` with either side optional. Either side may itself contain `:` (ISO timestamps), so only the brackets and one colon are checked.
+ * The part before the first colon excludes `:`, so the split is unambiguous and matching is linear (same accepted set as `[^[\]]*:[^[\]]*`).
+ */
+const RANGE: Pick<StringParam, 'pattern'> = { pattern: '^\\[[^\\[\\]:]*:[^\\[\\]]*\\]$' };
 
 const ACCOUNT_STATUS = ['expired-invitation', 'staged', 'awaiting-approval', 'enrolled', 'pending-invitation', 'disabled'] as const;
 

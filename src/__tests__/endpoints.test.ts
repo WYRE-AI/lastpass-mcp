@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDefaultToolset } from '../tools/index.js';
-import { always, API_BASE_PATH, API_ORIGIN, FAKE_API_KEY, jsonResponse, mockLastPass, textOf } from './helpers.js';
+import { REDACTED, redactValue } from '../redact.js';
+import { always, API_BASE_PATH, API_ORIGIN, FAKE_API_KEY, jsonResponse, mainRedact, mockLastPass, textOf } from './helpers.js';
 
 /**
  * One row per GET operation in the LastPass OpenAPI 1.0.0 spec
@@ -471,6 +472,92 @@ describe('output cap never returns a partial page', () => {
     const fits = await ts.dispatch(tool, { max_results: k });
     expect(fits.isError, textOf(fits)).toBeFalsy();
     expect(JSON.parse(textOf(fits))).toEqual({ items: items.slice(0, k), nextPageToken: 'page-2' });
+  });
+
+  it('a one-item page over the cap returns that item cut as marked text and keeps nextPageToken', async () => {
+    const huge = { ...specUser(0), name: 'x'.repeat(70_000) };
+    mockLastPass([pageOf([huge, specUser(1)])]);
+    const res = await getDefaultToolset().dispatch('lastpass_users_list', { max_results: 1 });
+    expect(res.isError, textOf(res)).toBeFalsy();
+    const text = textOf(res);
+    const [header, ...rest] = text.split('\n');
+    expect(JSON.parse(header)).toMatchObject({ nextPageToken: 'page-2', truncated: true, returned_items: 1, total_items_in_page: 1 });
+    expect(rest.join('\n')).toContain('"id":100000');
+    expect(text).toMatch(/\[truncated: \d+ more characters omitted/);
+    expect(text.length).toBeLessThan(60_000 + 200);
+  });
+
+  // Main redacted the whole page as JSON, then truncated it. The one-item fallback must redact that same JSON
+  // (not the raw string, where e.g. a tab ends an Api-Key value that the escaped "\t" does not), so its item
+  // text is exactly main's redacted page text from the item on, up to the cut.
+  it.each([
+    ['an Api-Key value with a tab', 'Api-Key abc\tleakedtail1'],
+    ['an Api-Key value with a newline', 'Authorization: Api-Key abc\nleakedtail2 end'],
+    ['an Api-Key value with a backslash', 'Api-Key abc\\leakedtail3"x'],
+    ['a Bearer token', 'Authorization: Bearer abc.leakedtail4~x'],
+    ['lpkey_ keys', 'key lpkey_leakedtail5abc\tlpkey_leakedtail6\n'],
+    ['the key in use', `key ${FAKE_API_KEY}\t${FAKE_API_KEY}`],
+  ])('a one-item page over the cap redacts exactly what main did: an item with %s', async (_why, secret) => {
+    for (const item of [`${secret} ${'x'.repeat(70_000)}`, { id: 1, note: secret, name: 'x'.repeat(70_000) }]) {
+      const page = { items: [item], nextPageToken: 'page-2' };
+      mockLastPass([always(() => jsonResponse(page))]);
+      const text = textOf(await getDefaultToolset().dispatch('lastpass_users_list', { max_results: 1 }));
+      const main = mainRedact(JSON.stringify(page).split(FAKE_API_KEY).join(REDACTED));
+      expect(main).not.toMatch(/leakedtail|testkeynotreal/);
+
+      const itemText = text.slice(text.indexOf('\n') + 1, text.indexOf('\n\n[truncated:'));
+      expect(itemText.length).toBeGreaterThan(1000);
+      expect(main.startsWith(`{"items":[${itemText}`)).toBe(true);
+      expect(text).not.toMatch(/leakedtail|testkeynotreal/);
+    }
+  });
+
+  // redactValue's depth cap (anything deeper than 64 becomes [REDACTED]) counts from the page, where an item sits at
+  // depth 2. Redacting the item on its own would count from the item and let values at item depth 63 and 64 through.
+  it.each([62, 63, 64, 65])('a one-item page over the cap applies main\'s depth cap: a value at item depth %i', async (depth) => {
+    let item: unknown = 'DEEPVALUE';
+    for (let k = 0; k < depth - 1; k++) item = { a: item };
+    item = { a: item, pad: 'y'.repeat(70_000) };
+    const page = { items: [item], nextPageToken: 'page-2' };
+    mockLastPass([always(() => jsonResponse(page))]);
+    const text = textOf(await getDefaultToolset().dispatch('lastpass_users_list', { max_results: 1 }));
+    const main = mainRedact(JSON.stringify(redactValue(page)).split(FAKE_API_KEY).join(REDACTED));
+    expect(main.includes('DEEPVALUE')).toBe(depth + 2 <= 64);
+
+    const itemText = text.slice(text.indexOf('\n') + 1, text.indexOf('\n\n[truncated:'));
+    expect(itemText.length).toBeGreaterThan(1000);
+    expect(main.startsWith(`{"items":[${itemText}`)).toBe(true);
+    expect(text.includes('DEEPVALUE')).toBe(depth + 2 <= 64);
+  });
+
+  it('a page whose first item alone is over the cap is refused with max_results <= 1, which then works', async () => {
+    const items = [{ ...specUser(0), name: 'x'.repeat(70_000) }, ...Array.from({ length: 9 }, (_, i) => specUser(i + 1))];
+    mockLastPass([pageOf(items)]);
+    const ts = getDefaultToolset();
+    const big = await ts.dispatch('lastpass_users_list', { max_results: 10 });
+    expect(big.isError).toBe(true);
+    expect(textOf(big)).toMatch(/max_results <= 1\b/);
+    const one = await ts.dispatch('lastpass_users_list', { max_results: 1 });
+    expect(one.isError).toBeFalsy();
+    expect(textOf(one)).toContain('"nextPageToken":"page-2"');
+  });
+
+  it('the suggested max_results always fits, even when early items are larger than average', async () => {
+    const items = [...Array.from({ length: 5 }, (_, i) => ({ ...specUser(i), name: 'y'.repeat(11_000) })), ...Array.from({ length: 495 }, (_, i) => specUser(i + 5))];
+    mockLastPass([pageOf(items)]);
+    const ts = getDefaultToolset();
+    const k = Number(/max_results <= (\d+)/.exec(textOf(await ts.dispatch('lastpass_users_list', { max_results: 500 })))?.[1]);
+    const fits = await ts.dispatch('lastpass_users_list', { max_results: k });
+    expect(fits.isError, textOf(fits)).toBeFalsy();
+    expect(JSON.parse(textOf(fits))).toEqual({ items: items.slice(0, k), nextPageToken: 'page-2' });
+  });
+
+  it('a hostile 3.2 MB "-eyJ" name (under the 4 MiB upstream cap) is rendered quickly', async () => {
+    mockLastPass([pageOf([{ ...specUser(0), name: '-eyJ'.repeat(800_000) }])]);
+    const started = performance.now();
+    const res = await getDefaultToolset().dispatch('lastpass_users_list', { max_results: 1 });
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(textOf(res)).toContain('"nextPageToken":"page-2"');
   });
 
   it('a single object over the cap is still truncated (a smaller page cannot help)', async () => {
