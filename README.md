@@ -130,4 +130,4 @@ Tests mock `fetch`; nothing calls a LastPass host. `npm run smoke` starts the bu
 
 ## License
 
-[MIT](LICENSE)
+[Apache-2.0](LICENSE)
