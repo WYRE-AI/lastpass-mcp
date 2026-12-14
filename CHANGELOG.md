@@ -30,6 +30,8 @@ Released versions are appended by semantic-release from Conventional Commits.
 
 ### Security
 
+
+- Bump vite to 7.3.8 (via lockfile refresh) to fix CVE-2026-140097 / GHSA-p4f5-76q4-ffq7 in the dev server (WYREAI-2194).
 - The upstream base URL is fixed at `https://api.lastpass.com/business`, and no setting, header, or field can change it. Each built URL is checked to stay on that origin at exactly the expected path.
 - Path IDs must be numeric (int64 in the spec) and are percent-encoded. This rules out `.`, `..`, `/`, `\`, encoded separators, query and fragment characters, and control characters.
 - Redirects are never followed (`redirect: "manual"`), and any 3xx response is an error.
