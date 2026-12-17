@@ -41,3 +41,8 @@ Released versions are appended by semantic-release from Conventional Commits.
 - The HTTP transport keeps the fleet contract: `X-Gateway-S2S` verification, and a fail-closed `CONDUIT_S2S_SECRET` that must be 32+ characters and not a placeholder. `X-Conduit-Tool-Tiers` can only narrow the tool set, and an empty header means zero tools. Requests are capped at 1 MiB.
 - A test sends 16 concurrent gateway requests with different tenant keys and checks that each one reaches LastPass with its own key and gets its own data.
 - CI installs dependencies with `npm ci --ignore-scripts`, and checkouts use `persist-credentials: false`.
+
+### Changed
+
+- Release images are now signed with cosign keyless signing (Sigstore, GitHub OIDC), by digest. The release workflow pin moves to `WYRE-AI/reusable-workflows@4c8ca03`, and the caller grants `actions: read` where it was missing. See "Verifying the image" in the README.
+
